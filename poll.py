@@ -107,7 +107,8 @@ Return a JSON array of EXACTLY 5 items (aim for 5 even if you have to stretch to
   "headline": "news-headline-style one-liner packed with the specifics a JI editor would want at-a-glance",
   "start_min": <int minute>,
   "end_min": <int minute>,
-  "quote": "a direct verbatim pull-quote from the transcript, under 200 chars, or empty string if no clean one exists"
+  "quote": "a direct verbatim pull-quote from the transcript, under 200 chars, or empty string if no clean one exists",
+  "quote_en": "English translation of that quote when it was not spoken in English, otherwise empty string"
 }}
 
 Rules for the headline:
@@ -123,6 +124,9 @@ Do not sacrifice a reliable specific to hit a word count.
 Rules for the quote:
   - Must appear VERBATIM in the transcript — do not paraphrase, condense, or clean up.
   - Under 200 chars. If no clean stand-alone pull-quote exists, empty string.
+  - LANGUAGE: "quote" stays in the language it was actually spoken in. Never translate it, never replace it with an English rendering, never mix the two.
+  - "quote_en": when the speaker was NOT speaking English, put a faithful English translation of that exact quote here — literal and plain, not polished or tightened. Translate only what the quote says; add nothing it does not say. When the quote is already English, use an empty string.
+  - The headline is always written in English no matter what language was spoken.
 
 Other:
   - If there are truly no notable moments, return [].
@@ -1590,7 +1594,8 @@ ARTICLE TEXT:
 Return a JSON array of EXACTLY 5 items (aim for 5 even if you have to stretch to include a fifth notable point — surface the best 5 you can find). Each item:
 {{
   "headline": "news-headline-style one-liner packed with specifics a JI editor would want at-a-glance",
-  "quote": "a direct verbatim pull-quote from the article, under 200 chars, or empty string if no clean one exists"
+  "quote": "a direct verbatim pull-quote from the article, under 200 chars, or empty string if no clean one exists",
+  "quote_en": "English translation of that quote when the article is not in English, otherwise empty string"
 }}
 
 Rules for the headline:
@@ -1602,6 +1607,9 @@ include it. If it isn't, don't invent one; leave it out or hedge honestly.
 Rules for the quote:
   - Must appear VERBATIM in the article text — do not paraphrase or clean up.
   - Under 200 chars. Empty string if no clean pull-quote exists.
+  - LANGUAGE: "quote" stays in the language the article is written in. Never translate it in place.
+  - "quote_en": when the article is NOT in English, put a faithful, literal English translation of that exact quote here. Empty string when the article is already English.
+  - The headline is always written in English.
 
 If there are truly no notable moments, return [].
 Return ONLY the JSON array. No markdown fences.
@@ -1672,6 +1680,33 @@ def summarize_article(text, article_title):
     return _gemini_json(prompt, max_tokens=4096, want=list)
 
 
+def _quote_lines(m):
+    """Render a moment's pull-quote — both languages when there are two.
+
+    A quote is only verifiable in the language it was spoken, so `quote` is
+    never translated in place. But on 2026-12-01 an Arabic interview with
+    Hamad bin Jassim al-Thani went to Slack as five English headlines over five
+    Arabic quotes, and nobody in the channel could read the half that mattered.
+
+    Both go out, each labelled. The translation is NEVER presented as the
+    quote: on 2026-09-08 this bot put English words in Avril Haines's mouth
+    that she had spoken in another language, and an unlabelled translation is
+    exactly how a reporter ends up publishing one.
+    """
+    quote = str(m.get("quote", "")).strip()
+    if not quote:
+        return []
+    english = str(m.get("quote_en", "")).strip()
+    if not english or english == quote:
+        return [f"    • “{_esc(quote)}”"]
+    # The original gets its own line rather than trailing the English on one.
+    # Right-to-left Arabic or Hebrew spliced into a left-to-right line moves
+    # the quote marks and punctuation around on screen, so the quote appears
+    # to start or end somewhere it does not.
+    return [f"    • _English translation:_ “{_esc(english)}”",
+            f"    • _As spoken:_ “{_esc(quote)}”"]
+
+
 def build_article_reply(title, url, moments):
     if not moments:
         return f"Scanned *{_esc(title)}* — no clearly news-making points jumped out."
@@ -1681,9 +1716,7 @@ def build_article_reply(title, url, moments):
     for i, m in enumerate(moments, 1):
         headline = _esc(str(m.get("headline", "")).strip())
         lines.append(f"{i}. *{headline}*")
-        quote = str(m.get("quote", "")).strip()
-        if quote:
-            lines.append(f"    • “{_esc(quote)}”")
+        lines.extend(_quote_lines(m))
         lines.append("")  # blank line between clips for readability
     return "\n".join(lines).rstrip() + "\n".rstrip() + "\n"
 
@@ -1708,9 +1741,7 @@ def build_reply(title, moments, from_audio=False):
         rng = f"{s}min" if s == e else f"{s}-{e}min"
         headline = _esc(str(m.get("headline", "")).strip())
         lines.append(f"{i}. *{headline}* ({rng})")
-        quote = str(m.get("quote", "")).strip()
-        if quote:
-            lines.append(f"    • “{_esc(quote)}”")
+        lines.extend(_quote_lines(m))
         lines.append("")  # blank line between clips for readability
     return "\n".join(lines).rstrip() + "\n"
 
